@@ -344,6 +344,48 @@ var mimeType = '';
 var currentPos = 'middle';
 var safetyTimer = null;
 
+var flipCanvas = null;
+var flipCtx = null;
+var flipAnimFrame = null;
+var canvasStream = null;
+
+function stopFlipPipeline() {
+  if (flipAnimFrame) { cancelAnimationFrame(flipAnimFrame); flipAnimFrame = null; }
+  if (canvasStream) { canvasStream.getTracks().forEach(function(t) { t.stop(); }); canvasStream = null; }
+  flipCanvas = null;
+  flipCtx = null;
+}
+
+function createRecordingStream() {
+  var feed = document.getElementById('cameraFeed');
+  var videoTrack = stream.getVideoTracks()[0];
+  var settings = videoTrack && videoTrack.getSettings ? videoTrack.getSettings() : {};
+
+  flipCanvas = document.createElement('canvas');
+  flipCanvas.width  = feed.videoWidth  || settings.width  || 1280;
+  flipCanvas.height = feed.videoHeight || settings.height || 720;
+
+  if (typeof flipCanvas.captureStream !== 'function') return stream;
+
+  flipCtx = flipCanvas.getContext('2d');
+  function drawFlippedFrame() {
+    if (!flipCtx || !flipCanvas) return;
+    flipCtx.save();
+    flipCtx.scale(-1, 1);
+    flipCtx.drawImage(feed, -flipCanvas.width, 0, flipCanvas.width, flipCanvas.height);
+    flipCtx.restore();
+    flipAnimFrame = requestAnimationFrame(drawFlippedFrame);
+  }
+  drawFlippedFrame();
+
+  canvasStream = flipCanvas.captureStream(30);
+  var combined = new MediaStream();
+  canvasStream.getVideoTracks().forEach(function(t) { combined.addTrack(t); });
+  stream.getAudioTracks().forEach(function(t) { combined.addTrack(t); });
+  return combined;
+}
+
+
 function showError(msg) {
   var t = document.getElementById('errorToast');
   t.textContent = msg;
@@ -548,7 +590,7 @@ function beginRecording() {
 function startMediaRecorder() {
   recordedChunks = [];
   var opts = mimeType ? { mimeType: mimeType } : {};
-  mediaRecorder = new MediaRecorder(stream, opts);
+  mediaRecorder = new MediaRecorder(createRecordingStream(), opts);
 
   mediaRecorder.ondataavailable = function(e) {
     if (!e.data || e.data.size === 0) return;
@@ -603,6 +645,7 @@ function stopRecording() {
 
 function onRecordingStop() {
   clearInterval(safetyTimer);
+  stopFlipPipeline();
   if (stream) { stream.getTracks().forEach(function(t) { t.stop(); }); stream = null; }
 
   if (usingFilePicker && fileWritable) {
